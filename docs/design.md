@@ -2,7 +2,9 @@
 
 **Thesis:** Design and Implementation of a Multi-Tenant B2B2C Cloud-Native SaaS Platform
 **Case study:** Athlos, a fitness marketplace. Coaches are tenants who open a workspace and sell programs. Customers browse and buy programs from any coach, like a big e-shop.
-**Status:** v17.12, built; v1.22.1 in production (2026-11-19)
+**Status:** v17.13, built; v1.22.2 in production (2026-12-13)
+
+**Changes in v17.13 (v1.22.2):** .NET 10.0.16 for CVE-2026-128145 (a denial-of-service bug): `Microsoft.Bcl.Cryptography` is pinned to 10.0.16, since IdentityModel still pulls in 10.0.2, and the images carry runtime 10.0.16; the storefront banner shows a coach's logo only from an http(s) link (a CodeQL alert after the repo went public); the repo is public under the MIT license (§16); §5.3 names ordering-api as the sender of the purchase email, and §12 has no separate approval step before prod.
 
 **Changes in v17.12 (v1.22.1):** Stripe Checkout charges in euros only (`AdaptivePricing` off: Stripe had started offering buyers outside the euro area their own currency plus a 4% conversion fee, §2.2), and the purchase e2e finds Stripe's redesigned card fields inside their iframe; a gateway signature is accepted for 3 minutes instead of 60 s, so a request that waits while a service starts from zero is no longer refused (§3.2); Aspire 13.6.5 for CVE-2026-120006; minimatch 11.0.1 in the SPA's dev tooling; Dependabot skips the majors that belong to a .NET 11 / Aspire 17 move; loading skeletons are `role="status"` (axe `aria-prohibited-attr`, §8).
 

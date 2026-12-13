@@ -13,10 +13,13 @@
     <!-- Pulled in by Aspire's AppHost; 2.5.302 has GHSA-qhrr-8q5h-9q3h (fixed in 2.5.303). Remove once
          Aspire depends on a fixed version. -->
     <PackageVersion Include="MessagePack" Version="2.5.307" />
+    <!-- Pulled in by Microsoft.IdentityModel.Tokens (JwtBearer); 10.0.2 has GHSA-jhxf-6qff-p2jg
+         (CVE-2026-128145, fixed in 10.0.16). Remove once IdentityModel depends on a fixed version. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup Label="ASP.NET Core">
-    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.ApiDescription.Server" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.ApiDescription.Server" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.Caching.Hybrid" Version="10.11.0" />
     <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery.Yarp" Version="10.11.0" />
     <PackageVersion Include="Scalar.AspNetCore" Version="3.0.2" />
@@ -39,13 +42,13 @@
     <PackageVersion Include="Stripe.net" Version="53.2.0" />
   </ItemGroup>
   <ItemGroup Label="Identity">
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup Label="Tests">
     <PackageVersion Include="Testcontainers.Azurite" Version="4.17.0" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageVersion Include="Testcontainers.ServiceBus" Version="4.17.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
     <PackageVersion Include="xunit.v3.assert" Version="4.0.3" />
     <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.3" />
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />

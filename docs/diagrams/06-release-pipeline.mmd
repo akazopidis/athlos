@@ -1,12 +1,66 @@
-flowchart LR
-  subgraph DEV["1. Push to dev"]
-    A["Build and test"] --> B["Publish images<br/>tag: sha"] --> C["Deploy dev"]
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart TB
+  subgraph PR["0. Every pull request into dev or main (ci.yml)"]
+    direction LR
+    P1["backend: build, every test<br/>(Testcontainers PostgreSQL, isolation suite),<br/>OpenAPI documents match the code"]
+    P2["frontend: lint, types, tests, build,<br/>generated client matches OpenAPI,<br/>end-to-end tests type-check"]
+    P3["infra: Bicep lint,<br/>what-if against dev"]
+    P4["into main only: source is dev or hotfix/*,<br/>the previous release's tests<br/>run on the new schema"]
   end
-  subgraph STG["2. Merge dev into main"]
-    D["Same images"] --> E["Deploy staging"] --> F["Smoke + end-to-end tests"]
+
+  subgraph DEV["1. Push to dev (deploy-dev.yml)"]
+    direction LR
+    D0["shared.bicep, only when infra/ changed"]
+    D1["build and test,<br/>publish 7 images tagged sha-abc1234<br/>to the registry"]
+    D2["deploy to dev"]
   end
-  subgraph PRD["3. GitHub Release vX.Y.Z"]
-    G["Add version tag<br/>to staging's images"] --> H["Your approval"] --> I["Deploy prod"] --> J["Smoke test"]
+
+  subgraph STG["2. Merge dev into main (deploy-staging.yml)"]
+    direction LR
+    S1["find dev's images (the merge's second parent),<br/>tag them sha-of-main with az acr import:<br/>no rebuild (a hotfix is built here)"]
+    S2["deploy to staging"]
+    S3["Playwright end-to-end tests<br/>(sign-in, checkout, Stripe test purchase and refund),<br/>ZAP baseline scan, Lighthouse budget"]
   end
-  C -.-> D
-  F -.-> G
+
+  subgraph PRD["3. GitHub Release vX.Y.Z on main (release-prod.yml)"]
+    direction LR
+    R1["publishing the Release is the approval<br/>(no required reviewers)"]
+    R2["tag staging's images vX.Y.Z<br/>with az acr import: no rebuild"]
+    R3["deploy to prod"]
+  end
+
+  subgraph DEP["Every deploy (_deploy.yml), signed in to Azure with OIDC"]
+    direction LR
+    X1["a. env.bicep without the apps:<br/>identities, Key Vault, Service Bus,<br/>storage, email, the migrator job"]
+    X2["b. start the db-migrator job,<br/>wait until it Succeeded"]
+    X3["c. env.bicep with the apps:<br/>new revisions on the new image tag"]
+    X4["d. smoke test: /version is the new one,<br/>/health/ready, a tenancy and a catalog read,<br/>the SPA, services refuse calls around the gateway"]
+    X1 --> X2 --> X3 --> X4
+  end
+
+  subgraph SCHED["Scheduled"]
+    direction LR
+    C1["uptime.yml every 6 hours:<br/>staging and prod answer?"]
+    C2["deploy-dev monthly:<br/>fresh base images"]
+    C3["secret-expiry.yml monthly:<br/>secrets expiring within 60 days"]
+  end
+
+  PR -->|"merged"| DEV
+  D0 --> D1 --> D2
+  D2 -.->|"PR dev to main"| STG
+  S1 --> S2 --> S3
+  S3 -.->|"looks good"| PRD
+  R1 --> R2 --> R3
+  D2 -.- DEP
+  S2 -.- DEP
+  R3 -.- DEP

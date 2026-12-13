@@ -1,0 +1,43 @@
+---
+config:
+  sequence:
+    messageFontSize: 17
+    actorFontSize: 17
+    noteFontSize: 16
+    wrap: false
+---
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant SPA as SPA (browser)
+  participant E as Entra External ID
+  participant G as gateway
+  participant T as tenancy-api
+  participant S as Stripe
+
+  Note over U,E: Signing in (Athlos never sees a password)
+  U->>SPA: clicks Sign in
+  SPA->>SPA: loads MSAL on demand (signed-out visitors never download it)
+  SPA->>E: redirect: authorization code + PKCE, user flow "sign-up and sign-in"
+  E->>U: email and password, or sign-up with an emailed code
+  E-->>SPA: back with a code, MSAL exchanges it for an access token (scope access_as_user)
+  SPA->>G: GET /api/v1/me/memberships with the bearer token
+  G->>G: validate the token: issuer, audience = the stage's API app, roles claim (Platform.Admin)
+  G->>T: forward, signed, with the user id
+  T-->>SPA: the user's workspaces and roles (RLS: the user's own membership rows)
+
+  Note over U,S: Becoming a coach
+  SPA->>G: POST /api/v1/tenants {name, slug, termsVersion}
+  G->>T: forward, signed
+  T->>T: tenant + Owner membership in one transaction inside the new tenant, outbox: workspace-welcome
+  SPA->>G: POST /api/v1/studio/{slug}/payouts/onboarding
+  G->>T: membership lookup: is the caller Owner of slug? (cached about 60 s)
+  G->>T: forward, signed, with X-Tenant-Id and X-User-Role
+  T->>S: create the Express account (once) and an account link
+  T-->>SPA: Stripe's onboarding page
+  U->>S: business and bank details
+  S-->>SPA: back to /studio/{slug}
+  S->>G: webhook account.updated to /webhooks/stripe-connect
+  G->>T: forward
+  T->>S: read the account's status again (events can arrive out of order)
+  T->>T: workspace ready to sell, outbox: payouts-ready

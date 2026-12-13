@@ -1,0 +1,36 @@
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart TB
+  START(["A signed-in user opens a workspace<br/>POST /api/v1/tenants: accepts the Terms for coaches,<br/>becomes its Owner"])
+  ACTIVE["ACTIVE<br/>studio open, storefront public,<br/>sells once Stripe onboarding is complete"]
+  SUSP["SUSPENDED<br/>storefront and checkout 404, studio closed,<br/>programs hidden (RLS hides them too),<br/>buyers keep what they bought"]
+
+  START --> ACTIVE
+  ACTIVE <-->|"admin suspends, with a reason:<br/>1. catalog marks the programs tenant_suspended<br/>2. tenant Suspended, owners emailed the reason<br/>admin reactivates, with a reason, the same two steps back<br/>(not while a deletion is queued)"| SUSP
+
+  ACTIVE -->|"owner deletes in the studio (types the address)<br/>or the admin, with a reason"| CHECK
+  SUSP -->|"admin deletes, with a reason"| CHECK
+
+  CHECK{"0. ordering-api prepare-deletion:<br/>a sale still inside the refund window,<br/>or a paid page not recorded yet?"}
+  CHECK -->|"yes: 409, nothing changes"| SAME(["stays as it was"])
+  CHECK -->|"no: open payment pages expired,<br/>catalog hides the programs"| QUEUED
+
+  QUEUED["SUSPENDED + a workspace_deletions row<br/>(one transaction inside the tenant)<br/>answers 204 if the job below finishes at once, else 202"]
+  QUEUED --> J1["1. enrollment-api DELETE /internal/tenants/{id}:<br/>copies each bought program into program_copies,<br/>removes reviews, keeps enrollments and progress"]
+  J1 --> J2["2. catalog-api DELETE /internal/tenants/{id}:<br/>programs, workouts, every blob under tenants/{id}/"]
+  J2 --> J3["3. tenancy-api, one transaction:<br/>memberships and invites removed,<br/>name, branding and Stripe link cleared,<br/>the queued row deleted"]
+  J3 --> DELETED(["DELETED<br/>the slug stays taken, orders stay for accounting,<br/>buyers read their copy in My programs"])
+
+  J1 -.->|"a call failed"| RETRY
+  J2 -.->|"a call failed"| RETRY
+  RETRY["WorkspaceDeletionRetries, every minute:<br/>backoff 2, 4, 8 ... minutes up to an hour,<br/>the next-attempt time is the lease"]
+  RETRY -.->|"tries again from step 1 (idempotent)"| J1

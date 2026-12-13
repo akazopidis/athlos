@@ -1,0 +1,44 @@
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart TB
+  ASK["Customer asks for a refund in Orders<br/>POST /api/v1/me/orders/{id}/refund-request, within 14 days<br/>coach's owners emailed, refund_requests row due in 3 working days"]
+
+  subgraph WAYS["Four ways a paid order is refunded"]
+    W1["Coach refunds the sale in Sales<br/>owners only, within 14 days of payment<br/>(or later, when the customer asked in time)"]
+    W2["Platform admin refunds an open request<br/>once it is due, with a reason (audit trail)"]
+    W3["Refund made in the Stripe dashboard<br/>webhook charge.refunded"]
+    W4["Dispute lost<br/>webhook charge.dispute.closed, status lost"]
+  end
+
+  ASK -.->|"the coach acts"| W1
+  ASK -.->|"the coach does not"| W2
+
+  W1 --> M1["Reverse the coach's transfer first, then refund the customer<br/>reversal refused (coach's balance too low): 409, nothing changes"]
+  W2 --> M2["Reverse the coach's transfer, then refund the customer<br/>reversal refused: the customer is refunded anyway,<br/>the error is logged to settle with the coach"]
+  W3 --> M3["The money is already back with the customer:<br/>reverse the coach's transfer;<br/>refused: logged for a person"]
+  W4 --> M3
+
+  NOTE["At Stripe every step is looked up before it is repeated<br/>(refund by its athlos_order_id metadata, reversal by transfer):<br/>Stripe's idempotency keys last only 24 hours.<br/>A share never transferred (waiting in payout_retries) is dropped instead."]
+  M1 -.- NOTE
+  M2 -.- NOTE
+  M3 -.- NOTE
+
+  M1 --> TX
+  M2 --> TX
+  M3 --> TX
+  TX["ordering-api, inside the order's tenant, one transaction:<br/>Paid to Refunded (once), any refund request closed,<br/>outbox: OrderRefunded + refund-confirmation to the customer,<br/>sale-refunded to the owners unless the coach made it"]
+
+  TX --> QR[["order-refunded"]] --> ENR["enrollment-api, inside the tenant:<br/>removes the access the order gave;<br/>progress and review go with it"]
+  TX --> QN[["notifications"]] --> WK["notifications-worker: the emails"]
+
+  LATE["A refund or lost dispute arriving before the payment's own event:<br/>its orders are still Pending, so the webhook answers 500<br/>and Stripe sends it again after the payment is recorded"]
+  W3 -.- LATE

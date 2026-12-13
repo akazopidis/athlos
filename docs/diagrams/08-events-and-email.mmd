@@ -1,0 +1,55 @@
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart TB
+  subgraph PROD["Producers: the message is written to the service's outbox_messages<br/>in the same transaction as the change, then a publisher sends it"]
+    ORD["ordering-api"]
+    ENRP["enrollment-api"]
+    TEN["tenancy-api"]
+  end
+
+  CAT["catalog-api<br/>(no outbox: asks enrollment-api<br/>with a signed call to queue its emails)"]
+
+  subgraph SB["Service Bus Basic, one namespace per stage: queues only"]
+    QP[["order-paid"]]
+    QR[["order-refunded"]]
+    QN[["notifications"]]
+    QE[["email-events"]]
+    DLQ[["dead-letter queues<br/>prod alert on any message"]]
+  end
+
+  ENRC["enrollment-api consumers<br/>OrderPaid: create the enrollment<br/>OrderRefunded: remove the access<br/>(dedupe on OrderId)"]
+  WK["notifications-worker<br/>renders the template,<br/>one email per recipient"]
+  TENL["tenancy-api /internal<br/>owners' and users' addresses,<br/>suppressed addresses (SHA-256 only)"]
+  ACS["Communication Services Email<br/>Azure-managed sender domain"]
+  INBOX(["Recipient's inbox"])
+  EG["Event Grid system topic<br/>EmailDeliveryReportReceived,<br/>only Bounced or Suppressed"]
+
+  ORD -->|"OrderPaid"| QP
+  ORD -->|"OrderRefunded"| QR
+  ORD -->|"sale, purchase, refund, dispute,<br/>payout failed, refund requested"| QN
+  ENRP -->|"review received, review replied,<br/>program updated, price drop"| QN
+  TEN -->|"welcome, payouts ready, invites, team,<br/>suspension, account deleted, export ready"| QN
+  CAT -.->|"new workout, lower price"| ENRP
+
+  QP -->|"KEDA scales from zero"| ENRC
+  QR --> ENRC
+  QN -->|"KEDA scales from zero"| WK
+  QE -->|"record the bounce for 180 days"| WK
+  WK -->|"to whom? skip whom?"| TENL
+  WK --> ACS --> INBOX
+  ACS -->|"delivery report"| EG
+  EG -->|"Data Sender, system identity"| QE
+
+  QP -.->|"failed every delivery"| DLQ
+  QR -.-> DLQ
+  QN -.-> DLQ
+  QE -.-> DLQ

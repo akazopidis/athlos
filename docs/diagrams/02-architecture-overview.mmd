@@ -1,37 +1,72 @@
-flowchart LR
-  subgraph CLIENTS["Callers"]
-    SPA["React SPA<br/>(browser)"]
-    STRIPE["Stripe webhooks"]
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart TB
+  subgraph CALLERS["Callers from the internet"]
+    BROWSER["Browser: the React SPA<br/>customers, coaches, platform admin"]
+    STRIPEWH["Stripe webhooks<br/>/webhooks/stripe: payments, refunds, disputes<br/>/webhooks/stripe-connect: coach accounts"]
   end
 
-  subgraph ACA["Container Apps environment"]
-    GW["gateway (YARP)<br/>only public entry,<br/>serves the SPA files"]
-    TEN["tenancy-api"]
-    CAT["catalog-api"]
-    ORD["ordering-api"]
-    ENR["enrollment-api"]
-    NOT["notifications-worker"]
+  subgraph ACA["Container Apps environment cae-athlos-shared, in a VNet: one set of these apps per stage"]
+    GW["gateway (YARP): the only external ingress<br/>serves the SPA and /config.json,<br/>validates the token, resolves the tenant,<br/>rate limits, signs every request it forwards"]
+    TEN["tenancy-api<br/>workspaces, members, invites, plans,<br/>profiles, admin, reports, exports, deletions"]
+    CAT["catalog-api<br/>programs, workouts, covers,<br/>marketplace search, saved programs"]
+    ORD["ordering-api<br/>cart, checkout, orders, refunds,<br/>discount codes, coach payouts"]
+    ENR["enrollment-api<br/>my programs, progress, reviews,<br/>email preferences"]
+    NOT["notifications-worker<br/>no ingress: renders and sends email"]
+    MIG["db-migrator (Container Apps Job)<br/>runs before every deploy: databases,<br/>roles, EF migrations, RLS policies"]
   end
 
-  subgraph DATA["Data, messaging and email"]
-    PG[("PostgreSQL<br/>Flexible Server")]
-    BLOB[("Blob Storage")]
-    SB[("Service Bus<br/>order-paid, notifications")]
-    ACS["Communication Services<br/>Email"]
+  subgraph DATA["Data and messaging (one copy per stage; the PostgreSQL server is shared)"]
+    subgraph PG["PostgreSQL 17 Flexible Server: one database per service, its own non-owner role, RLS"]
+      TDB[("athlos_tenancy")]
+      CDB[("athlos_catalog")]
+      ODB[("athlos_ordering")]
+      EDB[("athlos_enrollment")]
+    end
+    BLOB[("Blob Storage<br/>covers, coach logos, data exports")]
+    SB[("Service Bus Basic, queues:<br/>order-paid, order-refunded,<br/>notifications, email-events")]
   end
 
-  SPA --> GW
-  STRIPE --> GW
-  GW --> TEN
-  GW --> CAT
-  GW --> ORD
-  GW --> ENR
-  TEN --> PG
-  CAT --> PG
-  CAT --> BLOB
-  ORD --> PG
-  ORD -->|events and emails| SB
-  ENR --> PG
-  ENR -.->|consumes| SB
-  NOT -.->|consumes| SB
-  NOT --> ACS
+  subgraph MAIL["Email"]
+    ACS["Communication Services Email<br/>Azure-managed sender domain"]
+    EG["Event Grid system topic<br/>delivery reports: bounces only"]
+  end
+
+  BROWSER -->|"HTTPS: pages and /api/v1/..."| GW
+  STRIPEWH -->|"HTTPS"| GW
+  BROWSER -.->|"images through short-lived SAS links"| BLOB
+
+  GW -->|"signed HTTP"| TEN
+  GW -->|"signed HTTP"| CAT
+  GW -->|"signed HTTP"| ORD
+  GW -->|"signed HTTP"| ENR
+  CALLS["Services also call each other with signed HTTP<br/>to /internal/... : who calls whom is in<br/>'Service-to-service calls'"]
+  CALLS ~~~ ENR
+
+  TEN --> TDB
+  CAT --> CDB
+  ORD --> ODB
+  ENR --> EDB
+  MIG -->|"as the owner"| PG
+
+  TEN -->|"logos, exports"| BLOB
+  CAT -->|"covers"| BLOB
+
+  TEN -->|"outbox: emails"| SB
+  ORD -->|"outbox: OrderPaid, OrderRefunded, emails"| SB
+  ENR -->|"outbox: emails"| SB
+  SB -->|"order-paid, order-refunded"| ENR
+  SB -->|"notifications, email-events"| NOT
+
+  NOT -->|"send"| ACS
+  ACS -->|"delivery reports"| EG
+  EG -->|"bounced or suppressed: email-events"| SB

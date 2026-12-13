@@ -1,0 +1,58 @@
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart TB
+  TENS["tenancy-api"]
+  CATS["catalog-api"]
+  ORDS["ordering-api"]
+  ENRS["enrollment-api"]
+
+  subgraph PG["psql-athlos-shared: one database per service and stage, each used only by its service's own non-owner role"]
+    subgraph TDB["athlos_tenancy_{env}"]
+      t1["tenant rows:<br/>memberships (+ the user's own rows),<br/>staff_invites"]
+      t2["readable by every session,<br/>written only as that tenant:<br/>tenants"]
+      t3["the user's own row:<br/>user_profiles<br/>(+ members of the current tenant)"]
+      t4["the service's work queues:<br/>content_reports, data_exports,<br/>workspace_deletions, payout_reminders,<br/>email_suppressions, admin_actions, outbox"]
+    end
+    subgraph CDB["athlos_catalog_{env}"]
+      c1["tenant rows, readable by the shop:<br/>programs (only while on sale),<br/>coach_names, public_discounts"]
+      c2["tenant rows, never public:<br/>workouts (the paid content)"]
+      c3["the customer's own rows:<br/>saved_programs<br/>(+ savers of the tenant's programs)"]
+    end
+    subgraph ODB["athlos_ordering_{env}"]
+      o1["tenant rows (+ the customer's own):<br/>orders"]
+      o2["tenant rows:<br/>discount_codes"]
+      o3["the customer's own rows:<br/>checkouts, carts"]
+      o4["the service's work queues:<br/>payout_retries, refund_requests,<br/>processed_stripe_events, admin_actions, outbox"]
+    end
+    subgraph EDB["athlos_enrollment_{env}"]
+      e1["tenant rows (+ the customer's own):<br/>enrollments, workout_progress"]
+      e2["tenant rows (+ the customer's own,<br/>+ public-read): reviews"]
+      e3["tenant rows:<br/>program_copies"]
+      e4["the customer's own row:<br/>email_preferences<br/>(+ the tenant's customers, read only)"]
+      e5["the service's work queues:<br/>review_reports, admin_actions, outbox"]
+    end
+  end
+
+  t1 ~~~ t2 ~~~ t3 ~~~ t4
+  c1 ~~~ c2 ~~~ c3
+  o1 ~~~ o2 ~~~ o3 ~~~ o4
+  e1 ~~~ e2 ~~~ e3 ~~~ e4 ~~~ e5
+
+  TENS -->|"athlos_tenancy_{env}_app"| TDB
+  CATS -->|"athlos_catalog_{env}_app"| CDB
+  ORDS -->|"athlos_ordering_{env}_app"| ODB
+  ENRS -->|"athlos_enrollment_{env}_app"| EDB
+
+  MIG["db-migrator: athlos_migrator owns every table,<br/>runs the migrations and RLS policies,<br/>grants each app role DML on its own database only,<br/>caps each database's connections"]
+  MIG -.-> PG
+
+  RULE["Every table has RLS ENABLE + FORCE and at least one policy<br/>(SchemaRowLevelSecurityTests). A service never reads another's database:<br/>it calls that service (signed /internal) or receives an event.<br/>Settings app.tenant_id, app.user_id, app.scope are transaction-local."]

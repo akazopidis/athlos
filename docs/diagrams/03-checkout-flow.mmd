@@ -1,24 +1,51 @@
+---
+config:
+  sequence:
+    messageFontSize: 17
+    actorFontSize: 17
+    noteFontSize: 16
+    wrap: false
+---
 sequenceDiagram
-  participant C as Customer (SPA)
+  autonumber
+  actor C as Customer (SPA)
   participant G as gateway
   participant O as ordering-api
+  participant CT as catalog-api
+  participant T as tenancy-api
   participant S as Stripe
   participant Q as Service Bus
   participant E as enrollment-api
-  C->>G: POST /orders/checkout {programIds: cart}
-  G->>O: forward (+ user id)
-  O->>O: check offers (catalog), sellers (tenancy), not owned
-  O->>S: one Checkout Session for the whole cart
-  O->>O: Checkout row (customer) + one Order per program, each in its coach's tenant
-  O-->>C: redirect URL
-  C->>S: pays once on Stripe-hosted page
+  participant N as notifications-worker
+
+  C->>G: POST /api/v1/orders/checkout + Idempotency-Key<br/>{programIds, termsVersion, immediateAccess, discountCode}
+  G->>G: validate token,<br/>checkout limit (10 a minute)
+  G->>O: forward, signed, with the user id
+  O->>O: current Terms accepted? immediate access asked for?
+  O->>CT: GET /internal/programs/{id}/offer, for each program
+  CT-->>O: price, the coach's tenant, on sale or not
+  O->>T: each coach's payout account,<br/>is the buyer a member of that workspace?
+  T-->>O: Connect account ready? membership
+  O->>O: refuse (409 + reason): not for sale,<br/>own workspace, already owned, mixed currencies
+  O->>O: discount code looked up<br/>inside each coach's tenant
+  O->>S: expire the customer's older open pages<br/>for the same programs
+  O->>S: one Checkout Session for the whole cart<br/>(metadata: tenant and order per program)
+  O->>O: checkouts row (the customer's) +<br/>one Pending order per program,<br/>each inside its coach's tenant
+  O-->>C: URL of Stripe's payment page
+  C->>S: pays once on Stripe's hosted page
+  S-->>C: back to /me
   S->>G: webhook checkout.session.completed
-  G->>O: forward
+  G->>O: forward: ordering-api checks Stripe-Signature,<br/>dedupes on the event id
   loop each order, inside its coach's tenant
-    O->>S: Transfer of the coach's share (idempotent per order)
-    O->>O: Order = Paid + outbox row (one transaction, only if still Pending)
+    O->>S: Transfer of the coach's share (price minus fee),<br/>idempotent per order
+    Note over O,S: refused (restricted account): the order is still Paid,<br/>the share waits in payout_retries
+    O->>O: Pending to Paid + outbox: OrderPaid,<br/>sale-made email (one transaction)
   end
-  O->>Q: outbox publisher sends OrderPaid per order
-  Q->>E: OrderPaid (scales enrollment-api up from zero)
-  E->>E: create Enrollment (idempotent on OrderId)
-  C->>G: GET /me/programs
+  O->>O: outbox: purchase-confirmation<br/>(one per checkout)
+  O->>Q: outbox publisher sends to<br/>order-paid and notifications
+  Q->>E: OrderPaid (KEDA wakes<br/>enrollment-api from zero)
+  E->>E: enrollment inside the coach's tenant<br/>(idempotent on OrderId)
+  Q->>N: sale-made, purchase-confirmation
+  N->>T: owners' addresses<br/>of the coach's workspace
+  N->>N: send through<br/>Communication Services
+  C->>G: GET /api/v1/me/programs (the new program is there)

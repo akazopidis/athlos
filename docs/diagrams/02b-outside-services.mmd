@@ -1,0 +1,54 @@
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart LR
+  BROWSER["Browser: the React SPA"]
+
+  subgraph APPS["The stage's six apps, each with its own managed identity"]
+    subgraph TOKENS["check every caller's Entra token"]
+      GW["gateway"]
+      TEN["tenancy-api"]
+      CAT["catalog-api"]
+      ORD["ordering-api"]
+      ENR["enrollment-api"]
+    end
+    NOT["notifications-worker"]
+  end
+  MIG["db-migrator job<br/>runs as id-athlos-migrator-shared"]
+
+  subgraph ID["Identity (separate pay-as-you-go subscription)"]
+    ENTRA["Entra External ID, tenant athlos<br/>sign-up, sign-in, password reset,<br/>access tokens (roles: Platform.Admin)"]
+    GRAPH["Microsoft Graph"]
+  end
+
+  STRIPE["Stripe (test mode)<br/>the platform's account +<br/>one Express Connect account per coach"]
+
+  subgraph AZ["Azure services"]
+    KV["Key Vault kv-athlos-{env}<br/>(secrets reach the apps as Key Vault references)"]
+    ACR["Container Registry acrathlosshared"]
+    AI["App Insights (per stage)<br/>+ Log Analytics (shared)"]
+  end
+
+  BROWSER -->|"sign in: MSAL, code + PKCE"| ENTRA
+  BROWSER -->|"pays on Stripe's hosted Checkout page,<br/>fills in Connect onboarding"| STRIPE
+  STRIPE -->|"webhooks: payments and coach accounts"| GW
+
+  TOKENS -->|"token signing keys, issuer, audience"| ENTRA
+  TEN -->|"delete the user (account deletion app)"| GRAPH
+
+  ORD -->|"Checkout Sessions, transfers to coaches,<br/>refunds, transfer reversals"| STRIPE
+  TEN -->|"Express accounts, onboarding links,<br/>account status, balance, payouts"| STRIPE
+
+  APPS -->|"every app: gateway-signing-key<br/>tenancy-api also: Stripe secret key, Connect webhook secret, Graph client secret<br/>ordering-api also: Stripe secret key, webhook secret"| KV
+  APPS -->|"pull their image (AcrPull)"| ACR
+  MIG -->|"pull its image (AcrPull)"| ACR
+  APPS -->|"OpenTelemetry: traces, logs, metrics<br/>tagged tenant.id and athlos.release"| AI
+  MIG -->|"logs"| AI

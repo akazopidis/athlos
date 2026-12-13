@@ -10,6 +10,8 @@ The full design, with the reasoning behind each choice, is in [docs/design.md](d
 
 ![Architecture overview](docs/diagrams/02-architecture-overview.png)
 
+More pictures, each explained next to it in [docs/design.md](docs/design.md): [outside services](docs/diagrams/02b-outside-services.png), [service-to-service calls](docs/diagrams/07-service-calls.png), [events and email](docs/diagrams/08-events-and-email.png), [databases](docs/diagrams/13-databases.png), [buying a program](docs/diagrams/03-checkout-flow.png), [refunds](docs/diagrams/11-refunds.png), [isolation layers](docs/diagrams/04-isolation-layers.png), [workspace lifecycle](docs/diagrams/10-tenant-lifecycle.png), [sign-in and onboarding](docs/diagrams/12-sign-in-and-onboarding.png), [Azure resources](docs/diagrams/09-azure-resources.png), [branching](docs/diagrams/05-branching.png), [release pipeline](docs/diagrams/06-release-pipeline.png), [the B2B2C model](docs/diagrams/01-b2b2c-model.png).
+
 ## What it demonstrates
 
 - **Tenant isolation in a shared database (pool model), in four layers** (design §3.2):

@@ -72,7 +72,7 @@
 
 **Changes in v2:** renamed to Athlos; PostgreSQL instead of Azure SQL; dev and prod environments with a branching strategy and version tags (§12); diagrams exported as images so they read in any VS Code theme; cost re-checked (§10).
 
-> **Diagrams** are PNG images in the `diagrams/` folder next to this file, so they look the same in any VS Code theme without extensions. Keep the folder beside this file when you move it into your repo (for example `docs/design.md` + `docs/diagrams/`). Each has a Mermaid source (`.mmd`) to edit; re-export with `npx @mermaid-js/mermaid-cli -i x.mmd -o x.png -b white -s 2`.
+> **Diagrams** are PNG images in the `diagrams/` folder next to this file, so they look the same in any VS Code theme without extensions. Keep the folder beside this file when you move it into your repo (for example `docs/design.md` + `docs/diagrams/`). Each has a Mermaid source (`.mmd`) to edit; re-export with `npx @mermaid-js/mermaid-cli@11.17.0 -i x.mmd -o x.png -b white -s 2 -w 3000` (`-w 3000`: on the default 800-pixel page, wide pictures are shrunk until their text is hard to read) (the flowcharts use the ELK layout, set in each file's front matter; since 13 December 2026 every part of the system is drawn somewhere, none is left out to keep a picture small).
 
 ---
 
@@ -132,7 +132,7 @@ Core entities: `Tenant`, `Membership` (user ↔ tenant ↔ role), `Plan` (Free /
 
 ## 2. Architecture overview
 
-Read it left to right: callers, the gateway and services, then the data stores they own.
+Read it top to bottom: callers, the gateway, the services, then the data stores and queues they own. The next two pictures draw what this one leaves to them: what each app uses outside the platform, and which service calls which.
 
 ![Architecture overview](diagrams/02-architecture-overview.png)
 
@@ -140,7 +140,26 @@ Read it left to right: callers, the gateway and services, then the data stores t
 
 - Only the gateway has external ingress. All four APIs use **internal ingress** and the notifications-worker has no ingress at all, so the internet cannot reach them directly.
 - The gateway also serves the SPA's static files (§8.1), so the browser talks to one origin.
-- Not drawn, to keep the picture readable: the SPA signs users in with **Entra External ID**; ordering-api creates Checkout sessions on **Stripe**; every container app pulls its image from **Container Registry**, reads secrets from **Key Vault** with a managed identity, and sends OpenTelemetry data to **App Insights**; a **db-migrator** Container Apps Job applies migrations and RLS policies on each deploy.
+- The **db-migrator**, a Container Apps Job, runs before every deploy: it creates the databases and roles, applies the EF migrations and the RLS policies (§11).
+
+**Outside the platform.** The SPA signs users in with Entra External ID and pays on Stripe's hosted page; ordering-api and tenancy-api call Stripe, tenancy-api calls Microsoft Graph; every app reads its secrets from Key Vault with its managed identity, pulls its image from the registry and sends OpenTelemetry data to App Insights.
+
+![What each app uses outside the platform](diagrams/02b-outside-services.png)
+
+<sub>Source: [diagrams/02b-outside-services.mmd](diagrams/02b-outside-services.mmd)</sub>
+
+**Calls between services.** Synchronous calls go to `/internal/...` routes, which the gateway never routes, signed with the same HMAC as the gateway's requests. A call that concerns a tenant names it in the path, and the callee enters that tenant, so its EF filter and RLS apply as for any request.
+
+![Service-to-service calls](diagrams/07-service-calls.png)
+
+<sub>Source: [diagrams/07-service-calls.mmd](diagrams/07-service-calls.mmd)</sub>
+
+**Events and email.** A service writes a message to its own outbox table in the same transaction as the change; a publisher sends it to the queue afterwards. enrollment-api and the notifications-worker consume, and scale from zero on queue length (KEDA). Bounces come back from Communication Services through Event Grid (§5.3).
+
+![Events, queues and email](diagrams/08-events-and-email.png)
+
+<sub>Source: [diagrams/08-events-and-email.mmd](diagrams/08-events-and-email.mmd)</sub>
+
 
 ### 2.1 Services
 
@@ -154,6 +173,10 @@ Four business services, a gateway and one small background worker for email. Tha
 | **ordering-api** | Orders, Stripe Checkout sessions, Stripe webhooks, outbox | Create checkout, webhook receiver, customer "my orders", coach "my sales" | `athlos_ordering` |
 | **enrollment-api** | Enrollments, progress | Customer "my programs", progress updates; consumes `OrderPaid` | `athlos_enrollment` |
 | **notifications-worker** | Transactional email | No HTTP API; consumes the `notifications` queue and sends email through Azure Communication Services. Scales from zero on queue length | none |
+
+![One database per service, and the kind of RLS policy on each table](diagrams/13-databases.png)
+
+<sub>Source: [diagrams/13-databases.mmd](diagrams/13-databases.mmd)</sub>
 
 Rules that keep it clean:
 - **Database per service.** Each service has its own database and its own PostgreSQL login, which has no rights on the other databases.
@@ -173,6 +196,10 @@ Rules that keep it clean:
 The trade-off: the platform is the merchant of record, so refunds and disputes are the platform's to handle; the coach's share is then taken back with a transfer reversal. "Buy now" on a program page is a cart of one.
 
 **Refunds, disputes and coach payouts (as built, v1.4.0).** The platform holds the money between the customer and the coaches, so it also gives money back and makes sure coaches get paid.
+![How a paid order is refunded](diagrams/11-refunds.png)
+
+<sub>Source: [diagrams/11-refunds.mmd](diagrams/11-refunds.mmd)</sub>
+
 - *Ways a paid order is refunded.* The coach refunds a sale in the studio (`POST /api/v1/studio/{slug}/sales/{orderId}/refund`, owners only, within the refund window: `Payments:RefundWindowDays`, default 14 days after payment, the EU's withdrawal period for online purchases; each sale in the list carries `refundableUntil`), or the platform refunds a whole payment in the Stripe dashboard (`charge.refunded`), or a dispute is lost (`charge.dispute.closed`, status `lost`). A partial refund (`charge.refunded`, not fully refunded) refunds the orders its refunds name in their `athlos_order_id` metadata: Athlos' own refunds carry it, and a refund made in the dashboard does when it is given one; a refund without it is logged for a person to settle.
 - *Refund requests (v1.18.0).* The refund page promises that every program can be refunded within the window, so the customer asks on the order in "Orders" (`POST /api/v1/me/orders/{orderId}/refund-request`, optional note, within `Payments:RefundWindowDays` of payment). The order records it (`refund_requested_at`, `refund_request_note`), the coach's owners are emailed (`refund-requested`, with the note and the due date), and the request waits in `refund_requests`, a work queue of the service like `payout_retries`, due three working days later (Monday to Friday, UTC). The coach refunds it in Sales as any sale; a requested sale stays refundable after the window. Still open on its due date, the platform admin refunds it (`GET /api/v1/admin/refund-requests`, `POST .../{orderId}/refund` with a reason in the audit trail, §3.4). The admin's refund tries to take the coach's share back first, like the coach's, but keeps the promise if Stripe refuses: the customer is refunded and the error is logged to settle with the coach. Any refund of the order, whoever makes it, closes the request. The customer's own order is found across coaches, like the orders list, and changed inside its tenant (a listed cross-tenant slice, §3.2). Deleting the account clears the note.
 - *One routine for all four* (`OrderRefunds`):
@@ -386,6 +413,10 @@ Pool is what a marketplace with many small coaches would use in practice, and it
 | **Suspended** | Platform admin action | Storefront and checkout return `404`; existing customers keep access to what they bought |
 | **Deleted** | Owner or admin request | Tenant-private data is removed by `tenant_id` in every service (tenancy-api calls `DELETE /internal/tenants/{id}` on each service; Service Bus Basic has no topics for a broadcast), blobs under `tenants/{id}/` are deleted; orders are kept for accounting with the tenant marked deleted |
 
+![A workspace from opening to deletion](diagrams/10-tenant-lifecycle.png)
+
+<sub>Source: [diagrams/10-tenant-lifecycle.mmd](diagrams/10-tenant-lifecycle.mmd)</sub>
+
 **Deletion as built:**
 - *Who and how.* The owner deletes the workspace in the studio with `DELETE /api/v1/studio/{slug}/workspace`, typing the address to confirm. Since v17.10 the platform admin can too, with a reason in the audit trail (`POST /api/v1/admin/tenants/{id}/deletion`, `WorkspaceDeleted` in `admin_actions`), under the same rules. Both start the same job (`WorkspaceDeletions`); the answer is `204` when it finished in the request and `202` when its retries will finish it.
 - *Order of steps.*
@@ -465,6 +496,10 @@ The shared B1ms database is itself a noisy-neighbor story: without limits, tenan
 
 ## 5. Identity and authorization
 
+![Signing in, opening a workspace and Stripe onboarding](diagrams/12-sign-in-and-onboarding.png)
+
+<sub>Source: [diagrams/12-sign-in-and-onboarding.mmd](diagrams/12-sign-in-and-onboarding.mmd)</sub>
+
 - **Where the tenant lives (decided 2026-09-28).** An External ID tenant is an Azure resource (`Microsoft.AzureActiveDirectory/ciamDirectories`) whose location follows the country: for Greece it must be **Europe**. The Azure for Students policy allows only five regions (plus `global`), Azure rejects `global` for a Greek tenant, and Azure support declined an exception. The tenant `athlos.onmicrosoft.com` (tenant id `8daab877-07e4-4546-a727-554cc0d5be80`, Europe) is therefore linked to a separate **pay-as-you-go subscription** on the author's personal account, in `rg-athlos-identity`. Nothing else runs there; External ID is free under 50,000 monthly active users. Alternatives weighed: a 30-day trial tenant (must be linked later anyway), a workforce tenant with B2B self-service sign-up (guests, no passwords), and self-hosted open source (ZITADEL fits: Go, PostgreSQL, scales to zero; Keycloak needs about 1 GB and breaks the budget).
 - **Setup is code:** `infra/entra_setup.py` creates, per stage, an API app registration (scope `access_as_user`, email in access tokens) and a SPA app registration (redirect to the stage's gateway, admin-consented), plus one "Athlos sign-up and sign-in" user flow (email + password, display name). It prints the GitHub environment variables `AUTH_AUTHORITY`, `AUTH_AUDIENCE`, `SPA_CLIENT_ID`, `API_SCOPE`.
 - **Microsoft Entra External ID** (the successor of Azure AD B2C) for sign-up and sign-in. Free for the first 50,000 monthly active users. Customers and coaches use the same user flow (email + password, optionally Google). One external tenant, with a separate app registration per environment (dev, staging, prod).
@@ -525,7 +560,7 @@ Emails Athlos itself sends, all through the `notifications` queue:
 
 | Trigger | Recipient | Email | Queued by |
 |---|---|---|---|
-| Order paid | Customer | Purchase confirmation and link to the program | enrollment-api, after it creates the enrollment |
+| Order paid | Customer | Purchase confirmation, one per checkout, with links to the programs and the receipt | ordering-api, once the checkout's orders are Paid (since v1.9.0; before, enrollment-api sent one per order) |
 | Order paid | Coach (tenant owners) | "You made a sale" | ordering-api |
 | Staff invite | Invitee | Invite link | tenancy-api |
 | Stripe onboarding incomplete after 3 days (v17.9) | Coach (tenant owners) | `payouts-reminder`, once | tenancy-api: starting onboarding queues a `payout_reminders` row (tenant id, due in 3 days, a work queue with an allow-all policy); the `PayoutReminders` background service enters each due row's tenant and emails the owners only if the workspace is active and still cannot sell |
@@ -797,6 +832,10 @@ That leaves most of the €100 unused, which is a comfortable buffer for load te
 
 ## 11. Infrastructure as Code (Bicep)
 
+![Azure resources, identities and their roles](diagrams/09-azure-resources.png)
+
+<sub>Source: [diagrams/09-azure-resources.mmd](diagrams/09-azure-resources.mmd)</sub>
+
 - **Four resource groups:** `rg-athlos-shared` (registry, PostgreSQL server, Log Analytics, the VNet and the Container Apps environment), and `rg-athlos-dev`, `rg-athlos-staging`, `rg-athlos-prod` (everything else, one copy per stage). `shared.bicep` deploys the first; `env.bicep` with `dev.bicepparam`, `staging.bicepparam` or `prod.bicepparam` deploys the other three from the same code, which is the IaC point the thesis should make.
 - The resource groups and the GitHub OIDC app registration are created once by hand (or a tiny bootstrap script), documented in `infra/README.md`.
 - **Hand-written, small modules** instead of Azure Verified Modules. AVM is good, but for a thesis readable 40-line modules explain more than a 500-parameter one.
@@ -830,7 +869,7 @@ That leaves most of the €100 unused, which is a comfortable buffer for load te
 | local | `aspire run` | Day-to-day development | Containers, seed data |
 | dev | every push to `dev` | Integration, quick feedback, may be broken | Seed data, reset freely |
 | staging | every merge into `main` | Prod-like rehearsal: smoke tests, end-to-end tests, load tests | Seed data |
-| prod | a `v*` release tag, after your approval | What the thesis demo and evaluation run on | Real demo data |
+| prod | a `v*` release tag: publishing the GitHub Release is the approval | What the thesis demo and evaluation run on | Real demo data |
 
 ![Branching and release tags](diagrams/05-branching.png)
 
@@ -860,7 +899,7 @@ Authentication to Azure is **OIDC federated credentials** (`azure/login` with `c
 | `ci.yml` | PR to `dev` or `main` | `dotnet build` + `dotnet test` (unit, integration, isolation; Testcontainers on the hosted runner); frontend lint, type-check, `vitest`, `vite build`; `az bicep lint` + `what-if` when `infra/**` changed |
 | `deploy-dev.yml` | push to `dev`, and the first of every month (fresh base images, infra/README.md) | build and test → publish images tagged `sha-<short>` to the registry → Bicep deploy `env.bicep` without the apps → run the db-migrator job and wait → Bicep deploy `env.bicep` with the apps → smoke test `/health` and the SPA (the SPA ships inside the gateway image) |
 | `deploy-staging.yml` | push to `main` | find the images for the merged `dev` commit (the merge commit's second parent) and add the tag `sha-<main commit>` to them with `az acr import`; for a hotfix, build them → Bicep deploy with `staging.bicepparam` → run db-migrator job → smoke test → Playwright end-to-end tests |
-| `release-prod.yml` | tag `v*` pushed (from a GitHub Release), or manual with a tag input for rollback | take the images tagged `sha-<tagged commit>` (the ones staging deployed) → add the version tag → **wait for approval** → Bicep deploy with `prod.bicepparam` → run db-migrator job → smoke test |
+| `release-prod.yml` | tag `v*` pushed (from a GitHub Release), or manual with a tag input for rollback | take the images tagged `sha-<tagged commit>` (the ones staging deployed) → add the version tag → Bicep deploy with `prod.bicepparam` → run db-migrator job → smoke test (no separate approval step: publishing the Release is it) |
 
 ![Promotion from dev to staging to prod](diagrams/06-release-pipeline.png)
 

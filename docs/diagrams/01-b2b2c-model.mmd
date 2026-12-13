@@ -1,10 +1,43 @@
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
 flowchart LR
-  subgraph B2B2C[" "]
-    P["Platform operator (Athlos)"]
-    C["Coaches = tenants (B2B)"]
-    U["Customers (B2C)"]
-    P -->|provides SaaS to| C
-    C -->|sell programs to| U
-    U -->|pay via Stripe| P
-    P -->|payout minus fee| C
+  subgraph CUST["Customers (B2C): one account each, not inside any tenant"]
+    U["Customer<br/>browses every coach,<br/>one cart across coaches"]
+  end
+
+  subgraph TEN["Coaches = tenants (B2B): one workspace each"]
+    A["Workspace A<br/>Owner + staff<br/>studio /studio/a, storefront /c/a<br/>plan Free or Pro"]
+    B["Workspace B<br/>Owner + staff<br/>studio /studio/b, storefront /c/b"]
+  end
+
+  subgraph ATHLOS["Athlos: the platform operator"]
+    SHOP["Marketplace (the shop)<br/>every coach's published programs,<br/>one sign-in for everyone (Entra External ID)"]
+    ADMIN["Platform admin<br/>(Entra app role Platform.Admin)<br/>suspends and deletes workspaces, assigns plans,<br/>handles reports and overdue refund requests"]
+    PS["Platform's Stripe account<br/>merchant of record:<br/>takes the payment, keeps the fee (10%),<br/>handles refunds and disputes"]
+  end
+
+  SA["Coach A's Stripe Express account<br/>pays out to A's bank"]
+  SB["Coach B's Stripe Express account<br/>pays out to B's bank"]
+
+  A -->|"publishes programs<br/>from a workspace Athlos provides (SaaS)"| SHOP
+  B -->|"publishes programs"| SHOP
+  U -->|"buys from any coach"| SHOP
+  U -->|"pays once for the whole cart"| PS
+  PS -->|"transfer: A's prices minus the fee"| SA
+  PS -->|"transfer: B's prices minus the fee"| SB
+  ADMIN -.->|"oversees"| TEN
+
+  subgraph DATA["Three classes of data, three scoping rules"]
+    D1["Tenant-private<br/>drafts, workouts, sales, settings<br/>→ only that workspace's members"]
+    D2["Tenant-owned, public<br/>published programs, reviews<br/>→ anyone reads, only the owning tenant writes"]
+    D3["Customer-owned, cross-tenant<br/>orders, enrollments, progress<br/>→ the customer sees all of theirs,<br/>each coach only the rows in its tenant"]
   end

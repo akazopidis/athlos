@@ -1,6 +1,49 @@
-flowchart LR
-  subgraph LAYERS[" "]
-    A["1. Gateway: resolve tenant, check membership"] --> B["2. Tenant context: scoped ITenantContext"]
-    B --> C["3. EF Core: global query filter + SaveChanges guard"]
-    C --> D["4. PostgreSQL Row-Level Security"]
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart TB
+  REQ(["A coach's request: GET /api/v1/studio/{slug}/programs<br/>with their Entra access token"])
+
+  subgraph L1["Layer 1: gateway"]
+    L1a["validate the token (issuer, audience)"]
+    L1b["remove any X-Tenant-Id / X-User-Role the client sent"]
+    L1c["slug → tenant id, the caller's membership and role<br/>from tenancy-api (cached about 60 s)<br/>not a member of that workspace → 404"]
+    L1d["rate limit by the tenant's plan"]
+    L1e["sign: HMAC-SHA256 over timestamp, method, path,<br/>query and the tenant and role headers"]
   end
+
+  subgraph L2["Layer 2: tenant context in the service"]
+    L2a["UseGatewayOnly: no valid signature,<br/>or older than 3 minutes → 401"]
+    L2b["validate the token again"]
+    L2c["ITenantContext from the signed headers only,<br/>never from the body or the query string"]
+  end
+
+  subgraph L3["Layer 3: EF Core"]
+    L3a["global query filter on every ITenantOwned entity:<br/>tenant_id = the context's tenant"]
+    L3b["SaveChanges guard: sets tenant_id on insert,<br/>throws on another tenant's row"]
+  end
+
+  subgraph L4["Layer 4: PostgreSQL Row-Level Security"]
+    L4a["WithTenantTransaction: set_config('app.tenant_id', ..., true)<br/>lives only as long as the transaction"]
+    L4b["policies on every tenant table, ENABLE + FORCE;<br/>the service's role is not the owner and has no BYPASSRLS"]
+  end
+
+  ROWS(["Only that tenant's rows.<br/>Another tenant's resource: 404, never 403"])
+
+  REQ --> L1a --> L1b --> L1c --> L1d --> L1e
+  L1e --> L2a --> L2b --> L2c
+  L2c --> L3a --> L3b
+  L3b --> L4a --> L4b
+  L4b --> ROWS
+
+  TESTS["Athlos.IsolationTests prove each layer:<br/>every endpoint called as tenant B on A's data,<br/>raw SQL as B, layer 3 switched off,<br/>services called around the gateway"]
+  TESTS -.-> L1
+  TESTS -.-> L4

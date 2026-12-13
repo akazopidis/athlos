@@ -1,0 +1,59 @@
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart TB
+  GHA["GitHub Actions<br/>signs in with OIDC: one federated credential<br/>per GitHub environment, no Azure secret stored"]
+
+  subgraph SUB["Azure for Students subscription: every resource in italynorth"]
+    subgraph SHARED["rg-athlos-shared (shared.bicep): one copy for all stages"]
+      ACR["acrathlosshared<br/>Container Registry Standard<br/>athlos/*:sha-abc1234 and :vX.Y.Z"]
+      PG[("psql-athlos-shared<br/>PostgreSQL 17, Burstable B1ms, Entra auth only<br/>12 databases: 4 services × 3 stages<br/>35 app connections shared by all stages")]
+      LOG["log-athlos-shared<br/>Log Analytics, 0.15 GB a day cap"]
+      CAE["vnet-athlos-shared + cae-athlos-shared<br/>the one Container Apps environment<br/>(quota: one per region)"]
+      MIGID["id-athlos-migrator-shared<br/>the server's Entra admin"]
+    end
+
+    subgraph STAGE["rg-athlos-dev, rg-athlos-staging, rg-athlos-prod (env.bicep + {stage}.bicepparam): one copy per stage"]
+      APPS["6 container apps, in cae-athlos-shared<br/>ca-athlos-gateway-{env}: external ingress<br/>tenancy, catalog, ordering, enrollment: internal ingress<br/>notifications-worker: no ingress"]
+      JOB["caj-athlos-migrator-{env}<br/>Container Apps Job, runs as the migrator identity"]
+      IDS["one managed identity per app<br/>id-athlos-{app}-{env}"]
+      KV["kv-athlos-{env}<br/>gateway-signing-key, Stripe keys,<br/>webhook secrets, Graph client secret"]
+      SBN["sb-athlos-{env}<br/>Service Bus Basic, 4 queues"]
+      ST["stathlos{env}<br/>Blob Storage, private media container,<br/>shared-key access off"]
+      MAIL["acs-athlos-{env} + ecs-athlos-{env}<br/>Communication Services Email (global, data in Europe)<br/>Event Grid topic acs-athlos-{env}-events"]
+      AI["App Insights per stage<br/>workbook 'Athlos per coach ({env})'<br/>prod only: 5xx and dead-letter alerts"]
+    end
+
+    BUDGET["Subscription budget alert<br/>(bootstrap.sh, once)"]
+  end
+
+  subgraph IDSUB["Pay-as-you-go subscription"]
+    ENTRA["Entra External ID tenant athlos<br/>per stage: API app (roles: Platform.Admin),<br/>SPA app, account-deletion app (Graph)"]
+  end
+
+  GHA -->|"deploys shared.bicep and env.bicep,<br/>starts the migrator job"| SUB
+  GHA -->|"pushes images (dev only)"| ACR
+
+  APPS ---|"each app runs as its identity"| IDS
+  APPS -->|"run in"| CAE
+  JOB -->|"runs in"| CAE
+  JOB ---|"runs as"| MIGID
+
+  IDS -->|"AcrPull"| ACR
+  IDS -->|"Key Vault Secrets User"| KV
+  IDS -->|"Data Sender: ordering, enrollment, tenancy<br/>Data Receiver: enrollment, worker"| SBN
+  IDS -->|"Blob Data Contributor: catalog, tenancy"| ST
+  IDS -->|"sends email: worker"| MAIL
+  IDS -->|"Entra token as athlos_{service}_{env}_app,<br/>DML on its own database only"| PG
+  MIGID -->|"creates databases and roles,<br/>EF migrations, RLS policies"| PG
+  APPS -->|"OpenTelemetry"| AI
+  AI --> LOG
+  APPS -->|"validate tokens"| ENTRA

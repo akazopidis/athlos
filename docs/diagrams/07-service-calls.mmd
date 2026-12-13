@@ -1,0 +1,36 @@
+---
+config:
+  layout: elk
+  elk:
+    nodePlacementStrategy: NETWORK_SIMPLEX
+    cycleBreakingStrategy: MODEL_ORDER
+  flowchart:
+    wrappingWidth: 320
+  themeVariables:
+    fontSize: 18px
+---
+flowchart LR
+  GW["gateway"]
+  WK["notifications-worker"]
+  TEN["tenancy-api"]
+  CAT["catalog-api"]
+  ORD["ordering-api"]
+  ENR["enrollment-api"]
+
+  GW -->|"members/{userId}: membership and role, every studio request<br/>plan: rate limits by plan<br/>(both cached about 60 s)"| TEN
+  GW -->|"public reads for link previews"| TEN
+  GW -->|"public reads for link previews and the sitemap"| CAT
+
+  CAT -->|"payout-account: may this workspace publish?<br/>plan: program quota"| TEN
+  ORD -->|"payout-account: can this coach sell?<br/>members/{userId}: buyer is not the coach"| TEN
+  ORD -->|"programs/{id}/offer: price and tenant at checkout<br/>public-discount: copy of the code shown in the shop"| CAT
+  ENR -->|"programs/{id}/content: workouts of a bought program<br/>programs/{id}/offer: reviews only while on sale<br/>programs/{id}/rating: copy of count and average"| CAT
+  CAT -->|"programs/{id}/updated: email buyers about a new workout<br/>price-drops: email savers about a lower price"| ENR
+
+  TEN -->|"suspension, block (admin)<br/>coach-name copy (every minute)<br/>programs/{id}/offer (reports)<br/>DELETE tenant (workspace deletion)<br/>DELETE customer, exports"| CAT
+  TEN -->|"DELETE tenant: keeps buyers' copies<br/>DELETE customer, exports"| ENR
+  TEN -->|"prepare-deletion: refund window, open pages<br/>DELETE customer, exports"| ORD
+
+  WK -->|"owner-emails, users/{id}/email: addresses when sending<br/>email-suppressions: skip and record bounces"| TEN
+
+  RULES["Every call is HTTPS inside the Container Apps environment,<br/>to /internal/... (never routed by the gateway),<br/>signed with the same HMAC as the gateway's requests,<br/>through the standard resilience handler (timeouts, retries, circuit breaker).<br/>A call that enters a tenant names it in the path;<br/>the callee enters that tenant, so EF and RLS apply as for any request."]

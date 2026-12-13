@@ -1,21 +1,21 @@
 gitGraph
   commit id: "init"
-  commit id: "skeleton" tag: "v0.1.0"
+  commit id: "skeleton" tag: "v0.1.0 → prod"
   branch dev
   checkout dev
-  commit id: "dev setup"
+  commit id: "dev setup: deploys dev"
   branch feature/catalog
   checkout feature/catalog
   commit id: "programs CRUD"
   commit id: "RLS policies"
   checkout dev
-  merge feature/catalog id: "deploy dev"
+  merge feature/catalog id: "squash-merge PR: deploys dev"
   checkout main
-  merge dev id: "deploy staging" tag: "v0.2.0"
+  merge dev id: "merge-commit PR: deploys staging" tag: "v0.2.0 → prod"
   branch hotfix/webhook
   checkout hotfix/webhook
   commit id: "fix webhook"
   checkout main
-  merge hotfix/webhook id: "staging again" tag: "v0.2.1"
+  merge hotfix/webhook id: "PR: builds, deploys staging" tag: "v0.2.1 → prod"
   checkout dev
-  merge main id: "sync dev"
+  merge main id: "main merged back into dev"

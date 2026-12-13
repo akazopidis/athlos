@@ -2,9 +2,9 @@
 
 **Thesis:** Design and Implementation of a Multi-Tenant B2B2C Cloud-Native SaaS Platform
 **Case study:** Athlos, a fitness marketplace. Coaches are tenants who open a workspace and sell programs. Customers browse and buy programs from any coach, like a big e-shop.
-**Status:** v17.11, built; v1.22.0 in production (2026-10-30)
+**Status:** v17.12, built; v1.22.1 in production (2026-11-19)
 
-**Changes in v17.12 (next release):** Stripe Checkout charges in euros only (`AdaptivePricing` off: Stripe had started offering buyers outside the euro area their own currency plus a 4% conversion fee, §2.2), and the purchase e2e finds Stripe's redesigned card fields inside their iframe; a gateway signature is accepted for 3 minutes instead of 60 s, so a request that waits while a service starts from zero is no longer refused (§3.2); Aspire 13.6.5 for CVE-2026-120006.
+**Changes in v17.12 (v1.22.1):** Stripe Checkout charges in euros only (`AdaptivePricing` off: Stripe had started offering buyers outside the euro area their own currency plus a 4% conversion fee, §2.2), and the purchase e2e finds Stripe's redesigned card fields inside their iframe; a gateway signature is accepted for 3 minutes instead of 60 s, so a request that waits while a service starts from zero is no longer refused (§3.2); Aspire 13.6.5 for CVE-2026-120006; minimatch 11.0.1 in the SPA's dev tooling; Dependabot skips the majors that belong to a .NET 11 / Aspire 17 move; loading skeletons are `role="status"` (axe `aria-prohibited-attr`, §8).
 
 **Changes in v17.11 (v1.22.0):** a static shell in `index.html`, the site header painted before the JavaScript runs (§8.1; first paint 5.5 → 3.7 s on a really throttled phone, `docs/evaluation/lighthouse.md` round 3); the gateway preloads the first data requests of storefronts, program pages and the coaches page (`DataPreloads`, §8.1; a program page's largest paint 6.2 → 5.7 s, round 4).
 
@@ -525,7 +525,7 @@ Emails Athlos itself sends, all through the `notifications` queue:
 
 | Trigger | Recipient | Email | Queued by |
 |---|---|---|---|
-| Order paid | Customer | Purchase confirmation and link to the program | enrollment-api, after it creates the enrollment |
+| Order paid | Customer | Purchase confirmation, one per checkout, with links to the programs and the receipt | ordering-api, once the checkout's orders are Paid (since v1.9.0; before, enrollment-api sent one per order) |
 | Order paid | Coach (tenant owners) | "You made a sale" | ordering-api |
 | Staff invite | Invitee | Invite link | tenancy-api |
 | Stripe onboarding incomplete after 3 days (v17.9) | Coach (tenant owners) | `payouts-reminder`, once | tenancy-api: starting onboarding queues a `payout_reminders` row (tenant id, due in 3 days, a work queue with an allow-all policy); the `PayoutReminders` background service enters each due row's tenant and emails the owners only if the workspace is active and still cannot sell |
@@ -830,7 +830,7 @@ That leaves most of the €100 unused, which is a comfortable buffer for load te
 | local | `aspire run` | Day-to-day development | Containers, seed data |
 | dev | every push to `dev` | Integration, quick feedback, may be broken | Seed data, reset freely |
 | staging | every merge into `main` | Prod-like rehearsal: smoke tests, end-to-end tests, load tests | Seed data |
-| prod | a `v*` release tag, after your approval | What the thesis demo and evaluation run on | Real demo data |
+| prod | a `v*` release tag: publishing the GitHub Release is the approval | What the thesis demo and evaluation run on | Real demo data |
 
 ![Branching and release tags](diagrams/05-branching.png)
 
@@ -860,7 +860,7 @@ Authentication to Azure is **OIDC federated credentials** (`azure/login` with `c
 | `ci.yml` | PR to `dev` or `main` | `dotnet build` + `dotnet test` (unit, integration, isolation; Testcontainers on the hosted runner); frontend lint, type-check, `vitest`, `vite build`; `az bicep lint` + `what-if` when `infra/**` changed |
 | `deploy-dev.yml` | push to `dev`, and the first of every month (fresh base images, infra/README.md) | build and test → publish images tagged `sha-<short>` to the registry → Bicep deploy `env.bicep` without the apps → run the db-migrator job and wait → Bicep deploy `env.bicep` with the apps → smoke test `/health` and the SPA (the SPA ships inside the gateway image) |
 | `deploy-staging.yml` | push to `main` | find the images for the merged `dev` commit (the merge commit's second parent) and add the tag `sha-<main commit>` to them with `az acr import`; for a hotfix, build them → Bicep deploy with `staging.bicepparam` → run db-migrator job → smoke test → Playwright end-to-end tests |
-| `release-prod.yml` | tag `v*` pushed (from a GitHub Release), or manual with a tag input for rollback | take the images tagged `sha-<tagged commit>` (the ones staging deployed) → add the version tag → **wait for approval** → Bicep deploy with `prod.bicepparam` → run db-migrator job → smoke test |
+| `release-prod.yml` | tag `v*` pushed (from a GitHub Release), or manual with a tag input for rollback | take the images tagged `sha-<tagged commit>` (the ones staging deployed) → add the version tag → Bicep deploy with `prod.bicepparam` → run db-migrator job → smoke test (no separate approval step: publishing the Release is it) |
 
 ![Promotion from dev to staging to prod](diagrams/06-release-pipeline.png)
 
@@ -988,7 +988,7 @@ Measurable targets make the evaluation honest. Suggested starting values, measur
 1. ~~**Compute:** Container Apps or AKS.~~ **Decided 2026-09-26: Container Apps.**
 2. ~~**Database.**~~ **Decided 2026-09-26: PostgreSQL Flexible Server.**
 3. ~~**Registry:** ACR or GHCR.~~ Resolved by the Students free service: ACR Standard, as long as the portal confirms it.
-4. ~~**Repo visibility.**~~ **Decided: private** (GitHub Pro). The cost: no free CodeQL or GitHub secret scanning, and no required reviewers on prod (§12). GitGuardian's check on every PR covers secret scanning, and Dependabot alerts and security updates are on (enabled 11 October 2026). Making it public later, for the "reference guide" goal, needs no code change.
+4. ~~**Repo visibility.**~~ **Public since 25 November 2026, MIT licensed** (backlog item 58). On going public: secret scanning with push protection, CodeQL (default setup: C#, TypeScript, Python, Actions), private vulnerability reporting, and approval of workflow runs for every outside contributor were turned on; before it, a scan of the files and all 288 commits found no secrets. Until then: **private** (GitHub Pro). The cost: no free CodeQL or GitHub secret scanning, and no required reviewers on prod (§12). GitGuardian's check on every PR covers secret scanning, and Dependabot alerts and security updates are on (enabled 11 October 2026). Making it public later, for the "reference guide" goal, needs no code change.
 
 ## References
 

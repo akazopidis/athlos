@@ -142,7 +142,7 @@ Read it left to right: callers, the gateway and services, then the data stores t
 
 - Only the gateway has external ingress. All four APIs use **internal ingress** and the notifications-worker has no ingress at all, so the internet cannot reach them directly.
 - The gateway also serves the SPA's static files (§8.1), so the browser talks to one origin.
-- Not drawn, to keep the picture readable: the SPA signs users in with **Entra External ID**; ordering-api creates Checkout sessions on **Stripe**; every container app pulls its image from **Container Registry**, reads secrets from **Key Vault** with a managed identity, and sends OpenTelemetry data to **App Insights**; a **db-migrator** Container Apps Job applies migrations and RLS policies on each deploy.
+- The SPA signs users in with **Entra External ID**, and ordering-api creates Checkout sessions on **Stripe**. Every container app pulls its image from **Container Registry**, reads its secrets from **Key Vault** with its managed identity, and sends OpenTelemetry data to **App Insights**. The **db-migrator** Container Apps Job applies the migrations and RLS policies on each deploy.
 
 ### 2.1 Services
 

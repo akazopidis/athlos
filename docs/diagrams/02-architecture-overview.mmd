@@ -11,6 +11,7 @@ flowchart LR
     ORD["ordering-api"]
     ENR["enrollment-api"]
     NOT["notifications-worker"]
+    MIG["db-migrator job<br/>(each deploy)"]
   end
 
   subgraph DATA["Data, messaging and email"]
@@ -18,6 +19,17 @@ flowchart LR
     BLOB[("Blob Storage")]
     SB[("Service Bus<br/>order-paid, notifications")]
     ACS["Communication Services<br/>Email"]
+  end
+
+  subgraph EXT["Outside services"]
+    ENTRA["Entra External ID<br/>(sign-in)"]
+    STRIPEAPI["Stripe API<br/>(Checkout sessions)"]
+  end
+
+  subgraph PLATFORM["Used by every container app"]
+    ACR["Container Registry<br/>(images)"]
+    KV["Key Vault<br/>(secrets, managed identity)"]
+    AI["App Insights<br/>(OpenTelemetry)"]
   end
 
   SPA --> GW
@@ -31,7 +43,11 @@ flowchart LR
   CAT --> BLOB
   ORD --> PG
   ORD -->|events and emails| SB
+  ORD --> STRIPEAPI
   ENR --> PG
   ENR -.->|consumes| SB
   NOT -.->|consumes| SB
   NOT --> ACS
+  MIG -->|migrations, RLS| PG
+  SPA -.->|signs in| ENTRA
+  ACA -.-> PLATFORM
